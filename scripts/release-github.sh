@@ -10,14 +10,29 @@ REPO="$1"; TOOLS="$(cd "$2" && pwd)"; MODE="${3:-}"
 FEED="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' Config/Info.plist)"
 KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' Config/Info.plist)"
 [[ "$FEED" == "https://github.com/$REPO/releases/latest/download/appcast.xml" && -n "$KEY" ]] || { echo 'Run setup-github-updates.sh first.'; exit 1; }
+# Read the intended version before building so tag failures are caught early.
+EXPECTED_VERSION="$(awk '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' project.yml)"
+[[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid project version.'; exit 1; }
+TAG="v$EXPECTED_VERSION"
 if [[ "$MODE" == '--draft' ]]; then
   command -v gh >/dev/null; gh auth status
   [[ "$(gh repo view "$REPO" --json visibility --jq .visibility)" == PUBLIC ]] || { echo 'Sparkle feed requires a public repository.'; exit 1; }
   [[ -z "$(git status --porcelain)" ]] || { echo 'Commit your configured source before release.'; git status --short; exit 1; }
+  HEAD_COMMIT="$(git rev-parse HEAD)"
+  LOCAL_TAG="$(git rev-parse --verify "$TAG^{commit}" 2>/dev/null || true)"
+  [[ "$LOCAL_TAG" == "$HEAD_COMMIT" ]] || { echo "Create local tag $TAG at HEAD first."; exit 1; }
+  # GitHub's commit endpoint dereferences annotated as well as lightweight tags.
+  REMOTE_COMMIT="$(gh api "repos/$REPO/commits/$TAG" --jq .sha 2>/dev/null || true)"
+  [[ "$REMOTE_COMMIT" == "$HEAD_COMMIT" ]] || { echo "Push tag $TAG to $REPO and verify that it points to HEAD."; exit 1; }
+  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+    echo "Release $TAG already exists. Review it; do not overwrite a published release."
+    exit 1
+  fi
 fi
 ./scripts/build.sh
 APP='dist/Android Connect.app'; INFO="$APP/Contents/Info.plist"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")"; BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")"
+[[ "$VERSION" == "$EXPECTED_VERSION" ]] || { echo "Built version differs from project version"; exit 1; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD" =~ ^[0-9]+$ ]] || exit 1
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$INFO")" == "$KEY" ]] || exit 1
 [[ "$(/usr/bin/lipo -archs "$APP/Contents/MacOS/Android Connect")" == arm64 ]] || { echo 'Wrong app architecture'; exit 1; }
@@ -34,11 +49,14 @@ print(re.search(r'sparkle:edSignature="([A-Za-z0-9+/=]+)"',open(sys.argv[1]).rea
 PY
 )"
 xcrun swift scripts/verify-release-signature.swift "$ARCHIVE" "$KEY" "$SIG"
-(cd "$DIR"; shasum -a 256 "$(basename "$ARCHIVE")" appcast.xml > SHA256SUMS.txt)
+DMG="$DIR/AndroidConnect-$VERSION-arm64.dmg"
+./scripts/create-dmg.sh "$APP" "$DMG"
+(cd "$DIR"; shasum -a 256 "$(basename "$ARCHIVE")" "$(basename "$DMG")" appcast.xml > SHA256SUMS.txt)
 echo "Release assets ready in $DIR"
 if [[ "$MODE" == '--draft' ]]; then
   # Require an explicitly pushed tag matching this checkout; never overwrite a release.
   [[ "$(git rev-parse "v$VERSION^{commit}")" == "$(git rev-parse HEAD)" ]] || { echo 'Tag must point to this commit.'; exit 1; }
-  gh release create "v$VERSION" --repo "$REPO" --verify-tag --draft --title "Android Connect v$VERSION" --notes-file RELEASE_NOTES.md "$ARCHIVE" "$DIR/appcast.xml" "$DIR/SHA256SUMS.txt"
-  echo "Review the draft on GitHub. Publish as Latest only after testing."
+  gh release create "v$VERSION" --repo "$REPO" --verify-tag --draft --title "Android Connect v$VERSION" --notes-file RELEASE_NOTES.md "$ARCHIVE" "$DMG" "$DIR/appcast.xml" "$DIR/SHA256SUMS.txt"
+  echo "Review draft: https://github.com/$REPO/releases/tag/v$VERSION"
+  echo "Publish as Latest for the end-to-end update test; see RELEASE_GUIDE.md."
 fi

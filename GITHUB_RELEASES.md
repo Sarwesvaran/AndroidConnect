@@ -1,3 +1,7 @@
+# Current release: 1.0.0 candidate
+
+Follow [RELEASE_GUIDE.md](RELEASE_GUIDE.md). Historical V0.1.10 instructions below are retained for reference, not for the current tag.
+
 # GitHub Releases and automatic updates — V0.1.10
 
 This is a local Apple Silicon developer release. Keep the working Homebrew libmtp/libusb and Python 3 on the Mac; the current app does not bundle these libraries or Python. Public redistribution requires a portable build, Developer ID signing and notarization, which are not implemented by this release script. The feed is dedicated to Android Connect arm64 builds only. Never publish Intel or unrelated releases as Latest in this repository.

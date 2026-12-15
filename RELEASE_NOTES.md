@@ -1,15 +1,19 @@
-# Android Connect 0.1.12 — Stability diagnostic preview
+# Android Connect 1.0.0 — Release candidate
+Developed by SARVS Technologies.
 
-## Software updates
-- Adds Test update feed and an explicit HTTP/XML diagnostic before manual update checks in Settings. A missing public release is not a configured/healthy update service.
-- Sparkle remains responsible for verification, download and installation. The existing repository and signing key must be retained.
+## USB file management
+- Persistent USB MTP sessions for browsing and bidirectional file transfer.
+- Copy, Cut, Paste and confirmed Delete for regular files. Moves verify the destination before removing the source.
+- Optional background USB monitoring and automatic launch; the previous version's auto-launch was verified by the user on an M1 Pro MacBook Pro.
 
-## Background monitoring
-- Searches USB registry ancestors for Android vendor properties and recognizes additional standard interface variants.
-- Shows recent monitor heartbeat and compatible interface count, with a separate passive USB test and direct Login Items settings link.
-- Retries unsuccessful launch requests while the matching interface is present; does not open an MTP session itself.
-- Adds read-only scripts/diagnose-stability.sh for service, signature, USB and public feed checks.
+## Wireless transfer
+- Direct Wi-Fi browser sharing in both directions with QR pairing on a trusted private network.
+- NearDrop and LocalSend companion integrations retained; wireless compatibility depends on the device and companion versions.
 
-## Retained behavior and limitations
-- USB copy, move, delete, send, receive and all wireless engines are unchanged. Auto-launch still requires a compatible MTP interface and macOS background permission.
-- No stable release has been published by this package. Real Mac compilation, SMAppService registration, Android detection and end-to-end signed update installation must be tested. Ad-hoc local signing and external Homebrew libraries are developer-build limitations.
+## Software updates and installation
+- Signed GitHub update archive, changelog, update notification and installation approval through Sparkle.
+- Adds a developer-install DMG and public feed verification script for release testing.
+- Existing update key, USB engine, Wi-Fi engine and background monitor preserved.
+
+## Validation required
+- End-to-end update installation and clean Mac installation are not yet verified. This Apple Silicon build uses external Homebrew runtime libraries and Python and is not Developer ID signed or notarized. Do not treat it as a dependency-free production release.

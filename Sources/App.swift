@@ -19,7 +19,7 @@ import Sparkle
             .windowStyle(.titleBar)
             .commands {
                 CommandGroup(after: .appInfo) { Button("Check for Updates…") { updater?.checkForUpdates(nil) }.disabled(updater == nil || model.busy) }
-                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
+                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
             }
     }
 }
@@ -134,7 +134,7 @@ struct MainView: View {
                 HStack(spacing: 10) { BrandIcon(size: 42); VStack(alignment: .leading, spacing: 2) { Text("Android Connect").font(.headline); Text("SARVS Technologies").font(.caption).foregroundStyle(.secondary) } }.padding(.bottom, 23)
                 Text("WORKSPACE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 10)
                 ForEach(Section.allCases) { item in Button { section = item } label: { HStack { Label(item.rawValue, systemImage: item.icon); Spacer() }.padding(11).background(section == item ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 9)).foregroundStyle(section == item ? Color.accentColor : Color.primary) }.buttonStyle(.plain) }
-                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12") · Developer preview").font(.caption2).foregroundStyle(.secondary)
+                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0") · Release candidate").font(.caption2).foregroundStyle(.secondary)
             }.padding(18).frame(width: 223).background(.regularMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 18) {
@@ -169,8 +169,8 @@ struct MainView: View {
         BackgroundSettingsView()
         GroupBox("Software updates") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack { Circle().fill(feedOK ? Color.green : Color.orange).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub update key configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12")).foregroundStyle(.secondary) }
-                Text(updater == nil ? "The GitHub address is configured. Add your Sparkle public key using scripts/setup-github-updates.sh and rebuild to enable signed updates." : "Android Connect checks GitHub at launch and periodically while open. New releases show a native update window with release notes and installation controls.").foregroundStyle(.secondary)
+                HStack { Circle().fill(feedOK ? Color.green : Color.orange).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub update key configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).foregroundStyle(.secondary) }
+                Text(updater == nil ? "The GitHub address is configured. Add your Sparkle public key using scripts/setup-github-updates.sh and rebuild to enable signed updates." : "When automatic checks are enabled, Android Connect checks GitHub at launch and periodically while open. New releases show a native update window with release notes and installation controls.").foregroundStyle(.secondary)
                 if let updater {
                     Toggle("Automatically check for updates", isOn: $automaticChecks)
                         .onAppear { automaticChecks = updater.updater.automaticallyChecksForUpdates }
@@ -205,5 +205,5 @@ struct MainView: View {
             if ok && startUpdate && !model.busy { updater?.checkForUpdates(nil) }
         }
     }
-    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
 }

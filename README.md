@@ -1,3 +1,7 @@
+# Android Connect 1.0.0 release candidate
+
+See [RELEASE_GUIDE.md](RELEASE_GUIDE.md) for the first public validation release and [INSTALL_NEW_MAC.md](INSTALL_NEW_MAC.md) for developer installation requirements. Existing historical development notes follow.
+
 # V0.1.12 stability diagnostic preview
 
 Merge into the existing Git checkout; preserve Config/Info.plist (same template as V0.1.11), .git and the existing Sparkle key. Disable background monitoring in the old installed app before replacing it. Build with scripts/build.sh and install in /Applications. Enable monitoring again and approve in System Settings > General > Login Items & Extensions. Test USB detection with the phone unlocked and File Transfer selected, then unplug, quit and reconnect. For troubleshooting run scripts/diagnose-stability.sh. The updater requires a published Latest release with appcast.xml and its signed archive; drafts and Git tags alone do not work. Do not mark stable until both features have passed hardware tests.
