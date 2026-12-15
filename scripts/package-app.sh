@@ -48,6 +48,8 @@ fi
 rm -rf 'dist/Android Connect.app'
 /usr/bin/ditto --norsrc --noextattr "$OUT" 'dist/Android Connect.app'
 mv -f "$STAGE/AndroidConnect-macOS.zip" dist/AndroidConnect-macOS.zip
+# Finder metadata can be added when copying into the project directory.
+/usr/bin/xattr -cr 'dist/Android Connect.app'
 /usr/bin/codesign --verify --deep --strict --verbose=2 'dist/Android Connect.app'
 /usr/bin/otool -L 'dist/Android Connect.app/Contents/MacOS/Android Connect'
 printf '\nBuilt: %s/dist/Android Connect.app\n' "$PWD"

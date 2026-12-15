@@ -12,6 +12,8 @@ mkdir "$STAGE/image"
 ln -s /Applications "$STAGE/image/Applications"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cp "$ROOT/INSTALL_NEW_MAC.md" "$STAGE/image/Read Me.txt"
+# Clean the staged copy without changing the signed payload.
+/usr/bin/xattr -cr "$STAGE/image/Android Connect.app"
 /usr/bin/codesign --verify --deep --strict "$STAGE/image/Android Connect.app"
 /usr/bin/hdiutil create -volname 'Android Connect' -srcfolder "$STAGE/image" -format UDZO -ov "$STAGE/install.dmg"
 /usr/bin/hdiutil verify "$STAGE/install.dmg"

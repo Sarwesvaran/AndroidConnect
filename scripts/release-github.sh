@@ -30,7 +30,15 @@ if [[ "$MODE" == '--draft' ]]; then
   fi
 fi
 ./scripts/build.sh
-APP='dist/Android Connect.app'; INFO="$APP/Contents/Info.plist"
+# Validate the exact archived app in an isolated local staging directory.
+# Do not use the Finder-visible dist copy for release verification or DMG creation.
+RELEASE_STAGE="$(mktemp -d /private/tmp/android-connect-release.XXXXXX)"
+trap 'rm -rf "$RELEASE_STAGE"' EXIT
+/usr/bin/ditto --norsrc --noextattr dist/AndroidConnect-macOS.zip "$RELEASE_STAGE/AndroidConnect-macOS.zip"
+/usr/bin/ditto -x -k --norsrc "$RELEASE_STAGE/AndroidConnect-macOS.zip" "$RELEASE_STAGE/unpacked"
+APP="$RELEASE_STAGE/unpacked/Android Connect.app"
+/usr/bin/xattr -cr "$APP"
+INFO="$APP/Contents/Info.plist"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")"; BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")"
 [[ "$VERSION" == "$EXPECTED_VERSION" ]] || { echo "Built version differs from project version"; exit 1; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD" =~ ^[0-9]+$ ]] || exit 1
@@ -40,7 +48,7 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO
 /usr/bin/codesign --verify --deep --strict "$APP"
 DIR="dist/release/v$VERSION"; mkdir -p "$DIR"
 ARCHIVE="$DIR/AndroidConnect-$VERSION-arm64.zip"
-cp dist/AndroidConnect-macOS.zip "$ARCHIVE"
+cp "$RELEASE_STAGE/AndroidConnect-macOS.zip" "$ARCHIVE"
 "$TOOLS/sign_update" "$ARCHIVE" > "$DIR/signature.txt"
 python3 scripts/create-appcast.py "$REPO" "$ARCHIVE" "$DIR/signature.txt" RELEASE_NOTES.md "$DIR/appcast.xml"
 SIG="$(python3 - "$DIR/signature.txt" <<'PY'
