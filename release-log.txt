@@ -1,0 +1,7 @@
+github.com
+  ✓ Logged in to github.com account Sarwesvaran (keyring)
+  - Active account: true
+  - Git operations protocol: https
+  - Token: gho_************************************
+  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'
+Commit your configured source before release.
