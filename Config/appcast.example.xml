@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+ <channel><title>Android Connect updates</title>
+  <item><title>Android Connect 0.1.10</title>
+   <sparkle:version>11</sparkle:version><sparkle:shortVersionString>0.1.10</sparkle:shortVersionString>
+   <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+   <description>Replace with release notes.</description>
+   <enclosure url="https://github.com/Sarwesvaran/AndroidConnect/releases/download/v0.1.10/AndroidConnect-0.1.10-arm64.zip" sparkle:edSignature="REPLACE_WITH_SIGNATURE" length="0" type="application/octet-stream"/>
+  </item>
+ </channel>
+</rss>

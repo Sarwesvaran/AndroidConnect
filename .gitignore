@@ -1,0 +1,12 @@
+build/
+dist/
+*.xcodeproj/
+Resources/AppIcon.icns
+.DS_Store
+__pycache__/
+*.pyc
+*.p12
+*.p8
+*.pem
+*.key
+.env
