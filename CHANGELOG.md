@@ -1,4 +1,46 @@
+# Android Connect 0.1.12 — Stability diagnostic preview
+
+## Software updates
+- Adds Test update feed and an explicit HTTP/XML diagnostic before manual update checks in Settings. A missing public release is not a configured/healthy update service.
+- Sparkle remains responsible for verification, download and installation. The existing repository and signing key must be retained.
+
+## Background monitoring
+- Searches USB registry ancestors for Android vendor properties and recognizes additional standard interface variants.
+- Shows recent monitor heartbeat and compatible interface count, with a separate passive USB test and direct Login Items settings link.
+- Retries unsuccessful launch requests while the matching interface is present; does not open an MTP session itself.
+- Adds read-only scripts/diagnose-stability.sh for service, signature, USB and public feed checks.
+
+## Retained behavior and limitations
+- USB copy, move, delete, send, receive and all wireless engines are unchanged. Auto-launch still requires a compatible MTP interface and macOS background permission.
+- No stable release has been published by this package. Real Mac compilation, SMAppService registration, Android detection and end-to-end signed update installation must be tested. Ad-hoc local signing and external Homebrew libraries are developer-build limitations.
+
+---
+
 # Android Connect changelog
+
+# Android Connect 0.1.11 — Pre-stable test build
+
+## USB file management
+- Copy, Cut and Paste regular files between folders and accessible storage locations on the connected phone.
+- Permanent Delete with a confirmation dialog and current-file metadata validation.
+- Copy and Move use a temporary Mac directory and byte-for-byte destination readback. Move deletes the source only after verification. Same-name files are not overwritten.
+- Pending selections are cleared on disconnect, reconnect or failed paste; successful operations appear in Activity.
+
+## Background USB monitoring
+- Optional checkbox in Settings to enable or disable a per-user macOS background LaunchAgent.
+- Passive USB registry scanning detects likely Android MTP interfaces and opens the app when closed. The app attempts to connect on a monitor-triggered launch.
+- No USB device is opened by the monitor. A phone left connected will not repeatedly reopen a manually quit app. Install in Applications and approve background activity if macOS asks.
+
+## Retained features
+- Persistent USB session, original Send to Android and Save to Mac operations, Direct Wi-Fi, Quick Share / NearDrop, LocalSend integration, branding and signed GitHub updates.
+- Existing Sparkle signing key must be reused; the source template has no private key or personal public-key configuration.
+
+## Test build limitations
+- Regular files only: no recursive folder copy, move or deletion. Copies need local free space for two temporary copies of one file. A failed upload may leave a destination file; inspect it before retrying.
+- USB auto-launch detection is heuristic and depends on the phone advertising MTP; charge-only mode is not supported. Some devices may not be recognized. macOS may require background permission.
+- Apple Silicon developer build, not notarized or self-contained. macOS compilation, LaunchAgent behavior and physical USB tests for these new features remain unverified.
+
+---
 
 # Android Connect 0.1.10
 

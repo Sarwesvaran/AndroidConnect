@@ -11,6 +11,6 @@ __pycache__/
 *.key
 .env
 
-# Temporary logs
+# Temporary release logs
 *.log
 release-log.txt

@@ -15,11 +15,11 @@ import Sparkle
         return controller
     }()
     var body: some Scene {
-        WindowGroup { MainView(model: model, updater: updater).frame(minWidth: 900, minHeight: 610) }
+        WindowGroup { MainView(model: model, updater: updater).frame(minWidth: 900, minHeight: 610).task { model.connectIfAutoLaunched() } }
             .windowStyle(.titleBar)
             .commands {
                 CommandGroup(after: .appInfo) { Button("Check for Updates…") { updater?.checkForUpdates(nil) }.disabled(updater == nil || model.busy) }
-                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.10", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
+                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
             }
     }
 }
@@ -35,12 +35,62 @@ import Sparkle
     @Published var status = "Connect your Android phone to begin."
     @Published var error: String?
     @Published var history: [String] = []
+    struct PendingFiles { let files: [RemoteFile]; let store: UInt32; let parent: UInt32; let move: Bool }
+    @Published var pending: PendingFiles?
+    var selectedFiles: [RemoteFile] { files.filter { selected.contains($0.id) && !$0.folder } }
+    func rememberSelection(move: Bool) {
+        guard let store, !busy, !selectedFiles.isEmpty else { return }
+        pending = PendingFiles(files: selectedFiles, store: store.id, parent: parent, move: move)
+        status = "\(selectedFiles.count) file(s) ready to \(move ? "move" : "copy"). Open another folder and choose Paste."
+    }
+    func paste() {
+        guard let pending, let store, !busy, pending.store != store.id || pending.parent != parent else { return }
+        let destination = parent
+        if pending.move {
+            let alert = NSAlert(); alert.messageText = "Move \(pending.files.count) file(s)?"
+            alert.informativeText = "Each source file is removed only after its new copy has been verified."
+            alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Move")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        work(pending.move ? "Moving…" : "Copying…") {
+            self.pending = nil
+            for file in pending.files {
+                self.status = "\(pending.move ? "Moving" : "Copying") \(file.name)…"
+                try await self.mtp.copy(file, from: pending.store, parent: pending.parent, to: store.id, parent: destination, move: pending.move)
+                self.history.insert("\(pending.move ? "Moved" : "Copied") · \(file.name)", at: 0)
+            }
+            try await self.reload()
+        }
+    }
+    func deleteSelection() {
+        guard let store, !busy, !selectedFiles.isEmpty else { return }
+        let items = selectedFiles, sourceParent = parent
+        let alert = NSAlert(); alert.alertStyle = .warning
+        alert.messageText = "Permanently delete \(items.count) file(s)?"
+        alert.informativeText = "These files will be deleted from your Android device, not moved to the Mac Trash.\n" + items.prefix(5).map(\.name).joined(separator: "\n") + (items.count > 5 ? "\n…and more" : "")
+        alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Delete")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        work("Deleting…") {
+            self.pending = nil
+            for file in items {
+                self.status = "Deleting \(file.name)…"
+                try await self.mtp.delete(file, store: store.id, parent: sourceParent)
+                self.history.insert("Deleted · \(file.name)", at: 0)
+            }
+            try await self.reload()
+        }
+    }
+    private var autoLaunchChecked = false
+    func connectIfAutoLaunched() {
+        guard !autoLaunchChecked else { return }; autoLaunchChecked = true
+        if CommandLine.arguments.contains("--usb-auto-launch"), phone == nil, !busy { connect() }
+    }
     var parent: UInt32 { trail.last?.id ?? MTP.root }
     func work(_ label: String, _ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }; busy = true; error = nil; status = label
         Task { defer { busy = false }; do { try await operation(); status = "Ready" } catch { if !(await mtp.isConnected()) { self.clearConnection() }; self.error = error.localizedDescription; status = "Operation failed" } }
     }
-    func clearConnection() { phone = nil; store = nil; files = []; trail = []; selected = [] }
+    func clearConnection() { phone = nil; store = nil; files = []; trail = []; selected = []; pending = nil }
     func disconnect() { work("Disconnecting…") { await self.mtp.disconnect(); self.clearConnection() } }
     func connect() {
         work("Detecting phone and opening MTP session…") {
@@ -75,13 +125,16 @@ struct MainView: View {
     @State private var section: Section = .usb
     @State private var query = ""
     @State private var automaticChecks = true
+    @State private var checkingFeed = false
+    @State private var feedResult: String?
+    @State private var feedOK = false
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) { BrandIcon(size: 42); VStack(alignment: .leading, spacing: 2) { Text("Android Connect").font(.headline); Text("SARVS Technologies").font(.caption).foregroundStyle(.secondary) } }.padding(.bottom, 23)
                 Text("WORKSPACE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 10)
                 ForEach(Section.allCases) { item in Button { section = item } label: { HStack { Label(item.rawValue, systemImage: item.icon); Spacer() }.padding(11).background(section == item ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 9)).foregroundStyle(section == item ? Color.accentColor : Color.primary) }.buttonStyle(.plain) }
-                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.10") · Developer preview").font(.caption2).foregroundStyle(.secondary)
+                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12") · Developer preview").font(.caption2).foregroundStyle(.secondary)
             }.padding(18).frame(width: 223).background(.regularMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 18) {
@@ -97,6 +150,15 @@ struct MainView: View {
             HStack(spacing: 14) { Image(systemName: "iphone").font(.system(size: 36)).foregroundStyle(.teal); VStack(alignment: .leading) { Text(phone.name).font(.headline); Text("USB · MTP").foregroundStyle(.secondary).font(.caption) }; Spacer(); VStack(alignment: .trailing) { Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.free), countStyle: .file) + " available").font(.caption); ProgressView(value: store.capacity == 0 ? 0 : Double(store.capacity - min(store.capacity,store.free))/Double(store.capacity)).frame(width: 140) }; Menu(store.name) { ForEach(phone.stores) { s in Button(s.name) { model.choose(s) } } }.disabled(model.busy) }.padding(15).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
             HStack { Button { model.back() } label: { Image(systemName: "chevron.left") }.disabled(model.trail.isEmpty || model.busy); Text(([store.name] + model.trail.map(\.name)).joined(separator: " / ")).font(.callout).lineLimit(1); Spacer(); TextField("Search this folder", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 180); Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.disabled(model.busy) }
             Table(filtered, selection: $model.selected) { TableColumn("Name") { file in HStack { Image(systemName: file.folder ? "folder.fill" : "doc").foregroundStyle(file.folder ? Color.teal : Color.secondary); Text(file.name); Spacer(); if file.folder { Button { model.open(file) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless).disabled(model.busy) } }.onTapGesture(count: 2) { model.open(file) } }.width(min: 220, ideal: 400); TableColumn("Size") { file in Text(file.folder ? "—" : ByteCountFormatter.string(fromByteCount: Int64(clamping: file.size), countStyle: .file)) }.width(min: 90, ideal: 110); TableColumn("Type") { file in Text(file.folder ? "Folder" : "File") }.width(min: 60, ideal: 75) }.disabled(model.busy)
+            HStack(spacing: 8) {
+                Button { model.rememberSelection(move: false) } label: { Label("Copy", systemImage: "doc.on.doc") }.disabled(model.selectedFiles.isEmpty)
+                Button { model.rememberSelection(move: true) } label: { Label("Cut", systemImage: "scissors") }.disabled(model.selectedFiles.isEmpty)
+                Button { model.paste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }.disabled(model.pending == nil || (model.pending?.store == store.id && model.pending?.parent == model.parent))
+                Divider().frame(height: 18)
+                Button { model.deleteSelection() } label: { Label("Delete", systemImage: "trash") }.disabled(model.selectedFiles.isEmpty).tint(.red)
+                Spacer()
+                if let pending = model.pending { Text("\(pending.files.count) to \(pending.move ? "move" : "copy")").font(.caption).foregroundStyle(.secondary); Button("Clear") { model.pending = nil } }
+            }.disabled(model.busy)
             HStack { Button { model.upload() } label: { Label("Send to Android", systemImage: "arrow.up.circle") }.buttonStyle(.borderedProminent); Button { model.download() } label: { Label("Save to Mac", systemImage: "arrow.down.circle") }.disabled(!model.files.contains { model.selected.contains($0.id) && !$0.folder }); Spacer(); Text("\(filtered.count) items").font(.caption).foregroundStyle(.secondary) }.disabled(model.busy)
         } else { VStack(spacing: 17) { Image(systemName: "iphone.and.arrow.forward").font(.system(size: 64, weight: .light)).foregroundStyle(.teal); Text("Connect your Android").font(.title2.bold()); Text("Unlock your phone, connect a data-capable USB cable,\nand select File transfer / Android Auto in USB preferences.").multilineTextAlignment(.center).foregroundStyle(.secondary); Button("Connect device") { model.connect() }.buttonStyle(.borderedProminent).disabled(model.busy) }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 20)) }
         HStack { if model.busy { ProgressView().controlSize(.small) }; Text(model.status).font(.caption).foregroundStyle(.secondary); Spacer() }
@@ -104,9 +166,10 @@ struct MainView: View {
     var activity: some View { VStack(alignment: .leading, spacing: 18) { heading("Activity", "Successful USB transfers in this session."); if model.history.isEmpty { Text("No transfers yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) } else { List(Array(model.history.enumerated()), id: \.offset) { item in Label(item.element, systemImage: "checkmark.circle.fill").foregroundStyle(.primary) } } } }
     var settings: some View { ScrollView { VStack(alignment: .leading, spacing: 18) {
         heading("Settings", "Manage your application and updates.")
+        BackgroundSettingsView()
         GroupBox("Software updates") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack { Circle().fill(updater == nil ? Color.orange : Color.green).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub updates configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.10")).foregroundStyle(.secondary) }
+                HStack { Circle().fill(feedOK ? Color.green : Color.orange).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub update key configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12")).foregroundStyle(.secondary) }
                 Text(updater == nil ? "The GitHub address is configured. Add your Sparkle public key using scripts/setup-github-updates.sh and rebuild to enable signed updates." : "Android Connect checks GitHub at launch and periodically while open. New releases show a native update window with release notes and installation controls.").foregroundStyle(.secondary)
                 if let updater {
                     Toggle("Automatically check for updates", isOn: $automaticChecks)
@@ -116,7 +179,9 @@ struct MainView: View {
                         }
                 }
                 if let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty { Text(feed).font(.caption).textSelection(.enabled).foregroundStyle(.secondary) }
-                HStack { Button("Check for Updates…") { updater?.checkForUpdates(nil) }.buttonStyle(.borderedProminent).disabled(updater == nil || model.busy); if let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, feed.hasSuffix("/latest/download/appcast.xml"), let url = URL(string: String(feed.dropLast("/latest/download/appcast.xml".count))) { Link("View GitHub Releases", destination: url) } }
+                HStack { Button("Check for Updates…") { checkFeed(startUpdate: true) }.buttonStyle(.borderedProminent).disabled(updater == nil || model.busy || checkingFeed); Button("Test update feed") { checkFeed(startUpdate: false) }.disabled(checkingFeed); if let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, feed.hasSuffix("/latest/download/appcast.xml"), let url = URL(string: String(feed.dropLast("/latest/download/appcast.xml".count))) { Link("View GitHub Releases", destination: url) } }
+                if checkingFeed { ProgressView("Checking GitHub…").controlSize(.small) }
+                if let feedResult { Text(feedResult).font(.caption).foregroundStyle(feedOK ? Color.secondary : Color.orange).textSelection(.enabled) }
                 Divider()
                 Label("How to install", systemImage: "arrow.down.app").font(.headline)
                 Text("1. Finish USB and wireless transfers, then stop any sharing sessions.\n2. In the update window, read the changes and choose Install Update.\n3. Wait for the signed download to be verified and follow the installation or relaunch prompt.\n4. Check About for the new version. Sparkle manages temporary update files.").font(.callout).foregroundStyle(.secondary)
@@ -131,5 +196,14 @@ struct MainView: View {
         }
         GroupBox("Storage") { Button("Open Downloads") { NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]) }.padding(10).frame(maxWidth: .infinity, alignment: .leading) }
     }.frame(maxWidth: .infinity, alignment: .leading) } }
-    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.10")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+    private func checkFeed(startUpdate: Bool) {
+        guard !checkingFeed, let raw = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, let url = URL(string: raw), url.scheme == "https" else { return }
+        checkingFeed = true; feedResult = nil; feedOK = false
+        Task { @MainActor in
+            let (ok, message) = await UpdateFeedCheck.inspect(url)
+            feedOK = ok; feedResult = message; checkingFeed = false
+            if ok && startUpdate && !model.busy { updater?.checkForUpdates(nil) }
+        }
+    }
+    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.12")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
 }

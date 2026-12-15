@@ -27,11 +27,14 @@ elif [[ ! -f "$FRAMEWORK/Sparkle" ]]; then
   echo "Sparkle framework missing: $SOURCE" >&2; exit 1
 fi
 HELPER="$OUT/Contents/Resources/mtp-helper"
-[[ -x "$HELPER" && -f "$FRAMEWORK/Sparkle" ]] || { echo 'Required MTP helper or Sparkle framework missing.' >&2; exit 1; }
+MONITOR="$OUT/Contents/MacOS/usb-monitor"
+AGENT="$OUT/Contents/Library/LaunchAgents/com.sarvstechnologies.androidconnect.usb-monitor.plist"
+[[ -x "$HELPER" && -x "$MONITOR" && -f "$AGENT" && -f "$FRAMEWORK/Sparkle" ]] || { echo 'Required MTP helper or Sparkle framework missing.' >&2; exit 1; }
 # Apple QA1940: clear resource forks and Finder info from the generated bundle.
 /usr/bin/xattr -cr "$OUT"
 echo 'Signing nested code and application (local development)...'
 /usr/bin/codesign --force --sign - "$HELPER"
+/usr/bin/codesign --force --sign - "$MONITOR"
 if ! /usr/bin/codesign --verify --deep --strict "$FRAMEWORK"; then
   /usr/bin/codesign --force --sign - "$FRAMEWORK"
 fi

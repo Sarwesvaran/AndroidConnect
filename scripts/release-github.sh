@@ -13,7 +13,7 @@ KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' Config/Info.plist)"
 if [[ "$MODE" == '--draft' ]]; then
   command -v gh >/dev/null; gh auth status
   [[ "$(gh repo view "$REPO" --json visibility --jq .visibility)" == PUBLIC ]] || { echo 'Sparkle feed requires a public repository.'; exit 1; }
-  [[ -z "$(git status --porcelain)" ]] || { echo 'Commit your configured source before release.'; exit 1; }
+  [[ -z "$(git status --porcelain)" ]] || { echo 'Commit your configured source before release.'; git status --short; exit 1; }
 fi
 ./scripts/build.sh
 APP='dist/Android Connect.app'; INFO="$APP/Contents/Info.plist"

@@ -63,6 +63,16 @@ static int execute(LIBMTP_mtpdevice_t *d,int argc,char **argv){
     if(!f||LIBMTP_Get_Errorstack(d)||!f->filename||strcmp(f->filename,argv[3])||f->storage_id!=num(argv[4])||f->filetype==LIBMTP_FILETYPE_FOLDER){if(f)LIBMTP_destroy_file_t(f);return fail(d,"File changed; refresh first");}LIBMTP_destroy_file_t(f);
     stage("Downloading file"); alarm(120);
     rc=LIBMTP_Get_File_To_File(d,num(argv[2]),argv[5],progress,NULL);
+  }else if(!strcmp(cmd,"delete")&&argc==7){
+    // Validate against the current directory; never delete folders or stale IDs.
+    uint32_t id=num(argv[2]), storage=num(argv[4]), parent=num(argv[5]);
+    uint64_t size=strtoull(argv[6],NULL,10);
+    stage("Checking selected file before deletion");
+    LIBMTP_file_t *f=LIBMTP_Get_Files_And_Folders(d,storage,parent);
+    int matched=0;
+    while(f){LIBMTP_file_t *next=f->next;if(f->item_id==id && f->filename && !strcmp(f->filename,argv[3]) && f->filesize==size && f->filetype!=LIBMTP_FILETYPE_FOLDER)matched=1;LIBMTP_destroy_file_t(f);f=next;}
+    if(LIBMTP_Get_Errorstack(d)||!matched)return fail(d,"File changed or is not a regular file; refresh first");
+    stage("Deleting selected file"); rc=LIBMTP_Delete_Object(d,id);
   }else if(!strcmp(cmd,"put")&&argc==6){
     struct stat st;if(stat(argv[4],&st)||!S_ISREG(st.st_mode))return fail(d,"Not a regular file");
     uint32_t storage=num(argv[2]),parent=num(argv[3]);
@@ -76,7 +86,7 @@ static int execute(LIBMTP_mtpdevice_t *d,int argc,char **argv){
     rc=LIBMTP_Send_File_From_File(d,argv[4],f,progress,NULL);LIBMTP_destroy_file_t(f);
   }else return fail(d,"Invalid helper command");
   if(rc!=0)return fail(d,"MTP operation failed");
-  if(!strcmp(cmd,"get")||!strcmp(cmd,"put"))fprintf(out,"{}\n");
+  if(!strcmp(cmd,"get")||!strcmp(cmd,"put")||!strcmp(cmd,"delete"))fprintf(out,"{}\n");
   return fflush(out)==0?0:1;
 
 }

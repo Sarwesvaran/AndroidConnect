@@ -1,3 +1,13 @@
+# V0.1.12 stability diagnostic preview
+
+Merge into the existing Git checkout; preserve Config/Info.plist (same template as V0.1.11), .git and the existing Sparkle key. Disable background monitoring in the old installed app before replacing it. Build with scripts/build.sh and install in /Applications. Enable monitoring again and approve in System Settings > General > Login Items & Extensions. Test USB detection with the phone unlocked and File Transfer selected, then unplug, quit and reconnect. For troubleshooting run scripts/diagnose-stability.sh. The updater requires a published Latest release with appcast.xml and its signed archive; drafts and Git tags alone do not work. Do not mark stable until both features have passed hardware tests.
+
+# V0.1.11 pre-stable developer preview
+
+Start with [TESTING.md](TESTING.md) for build, migration, installation and hardware tests. The original README below contains earlier release history. New in this build: regular-file Copy/Cut/Paste/Delete and an optional passive USB background LaunchAgent. The older statements that automatic monitoring is unimplemented apply only to the older versions. The original send/receive and Wi-Fi engines remain unchanged; a move between Android folders is implemented as a verified staged copy followed by deletion. Do not publish as stable until tested. Preserve the existing `Config/Info.plist` signing public key from your configured V0.1.10 checkout; see TESTING.md.
+
+---
+
 # Android Connect — macOS developer preview 0.1.10
 Developed by SARVS Technologies. Native SwiftUI / AppKit app for macOS 13 or later, built for the Mac's current CPU architecture (Apple silicon or Intel). This is source code, not a precompiled/notarized application. Physical USB and Wi-Fi tests and macOS compilation remain to be performed.
 

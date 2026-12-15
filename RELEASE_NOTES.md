@@ -1,19 +1,15 @@
-# Android Connect 0.1.10
+# Android Connect 0.1.12 — Stability diagnostic preview
 
-## New in this release
-- New Android Connect icon for the Dock, Finder, sidebar and About screen.
-- GitHub update source preconfigured for Sarwesvaran/AndroidConnect.
-- Automatic update checks at launch and hourly by default while running.
-- Native update window with release notes, download progress and installation prompts.
-- Installation guidance, automatic-check preference and a current-version changelog in Settings.
-- Improved release notes formatting in the generated appcast.
+## Software updates
+- Adds Test update feed and an explicit HTTP/XML diagnostic before manual update checks in Settings. A missing public release is not a configured/healthy update service.
+- Sparkle remains responsible for verification, download and installation. The existing repository and signing key must be retained.
 
-## Retained features
-- Persistent USB MTP send and receive, tested by the user in V0.1.6.
-- Direct Wi-Fi browser transfer, tested by the user in V0.1.7.
-- Quick Share via NearDrop and LocalSend CLI with experimental nearby discovery.
+## Background monitoring
+- Searches USB registry ancestors for Android vendor properties and recognizes additional standard interface variants.
+- Shows recent monitor heartbeat and compatible interface count, with a separate passive USB test and direct Login Items settings link.
+- Retries unsuccessful launch requests while the matching interface is present; does not open an MTP session itself.
+- Adds read-only scripts/diagnose-stability.sh for service, signature, USB and public feed checks.
 
-## Developer preview
-- Install in Applications and finish transfers before updating.
-- One-time Sparkle public key setup and a published signed GitHub release are required.
-- Apple Silicon local developer release; Homebrew libmtp and Python 3 are still required. Not notarized. Actual macOS update installation remains unverified.
+## Retained behavior and limitations
+- USB copy, move, delete, send, receive and all wireless engines are unchanged. Auto-launch still requires a compatible MTP interface and macOS background permission.
+- No stable release has been published by this package. Real Mac compilation, SMAppService registration, Android detection and end-to-end signed update installation must be tested. Ad-hoc local signing and external Homebrew libraries are developer-build limitations.

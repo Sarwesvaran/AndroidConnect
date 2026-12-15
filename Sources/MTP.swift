@@ -100,4 +100,47 @@ actor MTP {
         guard (attrs[.size] as? NSNumber)?.uint64Value == file.size else { throw MTPError(message: "Downloaded size does not match; partial file removed") }
         try fm.moveItem(at: temp, to: dest)
     }
+    func delete(_ file: RemoteFile, store: UInt32, parent: UInt32) throws {
+        guard !file.folder else { throw MTPError(message: "Folder deletion is not supported") }
+        _ = try run(["delete", String(file.id), file.name, String(store), String(parent), String(file.size)])
+    }
+    // Android devices do not consistently implement native MTP CopyObject/MoveObject.
+    // Stage one file at a time locally and verify the destination byte for byte.
+    // A move removes the source only AFTER verification succeeds.
+    func copy(_ file: RemoteFile, from source: UInt32, parent sourceParent: UInt32,
+              to destination: UInt32, parent destinationParent: UInt32, move: Bool) throws {
+        guard !file.folder, source != destination || sourceParent != destinationParent else {
+            throw MTPError(message: "Choose a different destination folder; only regular files are supported")
+        }
+        let original = try list(source, sourceParent)
+        guard original.contains(file) else { throw MTPError(message: "Source changed; select the file again") }
+        let existing = try list(destination, destinationParent)
+        guard !existing.contains(where: { $0.name == file.name }) else { throw MTPError(message: "Destination already exists: \(file.name)") }
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent("android-connect-copy-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: temp) }
+        let verification = temp.appendingPathComponent("verify-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: verification, withIntermediateDirectories: false)
+        try download(file, store: source, to: temp)
+        let local = temp.appendingPathComponent(file.name)
+        try upload(local, store: destination, parent: destinationParent)
+        let entries = try list(destination, destinationParent).filter { $0.name == file.name && !$0.folder && $0.size == file.size }
+        guard entries.count == 1 else { throw MTPError(message: "Destination could not be verified. Source retained; inspect the destination before retrying.") }
+        try download(entries[0], store: destination, to: verification)
+        guard try sameContents(local, verification.appendingPathComponent(file.name)) else {
+            throw MTPError(message: "Destination verification failed. Source retained; inspect the destination before retrying.")
+        }
+        if move { try delete(file, store: source, parent: sourceParent) }
+    }
+    private func sameContents(_ first: URL, _ second: URL) throws -> Bool {
+        let a = try FileHandle(forReadingFrom: first); defer { try? a.close() }
+        let b = try FileHandle(forReadingFrom: second); defer { try? b.close() }
+        while true {
+            let x = try a.read(upToCount: 1024 * 1024) ?? Data()
+            let y = try b.read(upToCount: 1024 * 1024) ?? Data()
+            if x != y { return false }; if x.isEmpty { return true }
+        }
+    }
+
 }

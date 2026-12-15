@@ -10,3 +10,13 @@ export PKG_CONFIG_PATH="$(brew --prefix libmtp)/lib/pkgconfig:$(brew --prefix li
 clang -O2 -Wall -Wextra "$ROOT/Helper/mtp.c" $(pkg-config --cflags --libs libmtp) -o "$DEST/mtp-helper"
 /usr/bin/xattr -c "$DEST/mtp-helper"
 # Final signing is performed by package-app.sh.
+
+# Build the passive per-user USB monitor and place its SMAppService LaunchAgent
+# inside the app bundle (not in the source directory or system Library).
+CONTENTS="$(dirname "$DEST")"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Library/LaunchAgents"
+xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos13.0" \
+  -framework AppKit -framework IOKit "$ROOT/Monitor/USBMonitor.swift" \
+  -o "$CONTENTS/MacOS/usb-monitor"
+cp "$ROOT/Monitor/com.sarvstechnologies.androidconnect.usb-monitor.plist" "$CONTENTS/Library/LaunchAgents/"
+/usr/bin/xattr -c "$CONTENTS/MacOS/usb-monitor"
