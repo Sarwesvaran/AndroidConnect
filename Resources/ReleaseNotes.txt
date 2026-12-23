@@ -1,19 +1,11 @@
-# Android Connect 1.0.0 — Release candidate
+# Android Connect 1.0.1 — Transfer monitor preview
+
 Developed by SARVS Technologies.
 
-## USB file management
-- Persistent USB MTP sessions for browsing and bidirectional file transfer.
-- Copy, Cut, Paste and confirmed Delete for regular files. Moves verify the destination before removing the source.
-- Optional background USB monitoring and automatic launch; the previous version's auto-launch was verified by the user on an M1 Pro MacBook Pro.
+- Live file name, direction, per-file percentage, bytes transferred, smoothed recent throughput and estimated time remaining for USB MTP send and receive.
+- Multi-file USB transfers show the current file number. Android copy/move displays read, write, readback and final verification stages; source deletion remains conditional on byte-for-byte verification.
+- Detect the connected phone's negotiated USB link speed using libusb. USB 2.0 High-Speed (480 Mb/s), USB 3.x (5/10/20 Gb/s), legacy speeds and unavailable values are supported. This is the link rate rather than measured file throughput.
+- Direct Wi-Fi HTTP transfers show individual progress for concurrent uploads/downloads and completed or failed status. Android download completion indicates bytes sent from the Mac, not confirmation of a saved file on the phone.
+- The previous release packaging metadata fix is included. Existing logo, auto-launch, copy/cut/paste/delete, companion apps and Sparkle configuration are retained.
 
-## Wireless transfer
-- Direct Wi-Fi browser sharing in both directions with QR pairing on a trusted private network.
-- NearDrop and LocalSend companion integrations retained; wireless compatibility depends on the device and companion versions.
-
-## Software updates and installation
-- Signed GitHub update archive, changelog, update notification and installation approval through Sparkle.
-- Adds a developer-install DMG and public feed verification script for release testing.
-- Existing update key, USB engine, Wi-Fi engine and background monitor preserved.
-
-## Validation required
-- End-to-end update installation and clean Mac installation are not yet verified. This Apple Silicon build uses external Homebrew runtime libraries and Python and is not Developer ID signed or notarized. Do not treat it as a dependency-free production release.
+Quick Share/NearDrop and LocalSend companion transfers still display their own progress externally. ETA is approximate and remains unavailable until a usable speed sample is available. Physical device testing, Xcode build, production signing and installation/update testing are required before calling this a stable release.

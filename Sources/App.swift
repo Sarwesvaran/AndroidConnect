@@ -19,7 +19,7 @@ import Sparkle
             .windowStyle(.titleBar)
             .commands {
                 CommandGroup(after: .appInfo) { Button("Check for Updates…") { updater?.checkForUpdates(nil) }.disabled(updater == nil || model.busy) }
-                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
+                CommandGroup(after: .appInfo) { Button("About SARVS Technologies") { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Android Connect", .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1", .credits: NSAttributedString(string: "Developed by SARVS Technologies")]) } }
             }
     }
 }
@@ -35,6 +35,21 @@ import Sparkle
     @Published var status = "Connect your Android phone to begin."
     @Published var error: String?
     @Published var history: [String] = []
+    @Published private(set) var transfer: TransferMeter?
+    private var operationID = UUID()
+    private func observer() -> TransferObserver {
+        let id = operationID
+        return { [weak self] event in
+            DispatchQueue.main.async {
+                guard let self, self.operationID == id else { return }
+                if var current = self.transfer, current.id == event.id {
+                    current.update(event); self.transfer = current
+                } else if event.state == .start {
+                    self.transfer = TransferMeter(event)
+                }
+            }
+        }
+    }
     struct PendingFiles { let files: [RemoteFile]; let store: UInt32; let parent: UInt32; let move: Bool }
     @Published var pending: PendingFiles?
     var selectedFiles: [RemoteFile] { files.filter { selected.contains($0.id) && !$0.folder } }
@@ -52,11 +67,12 @@ import Sparkle
             alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Move")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
-        work(pending.move ? "Moving…" : "Copying…") {
+        work(pending.move ? "Moving…" : "Copying…", transferOperation: true) {
             self.pending = nil
-            for file in pending.files {
+            let observer = self.observer()
+            for (index, file) in pending.files.enumerated() {
                 self.status = "\(pending.move ? "Moving" : "Copying") \(file.name)…"
-                try await self.mtp.copy(file, from: pending.store, parent: pending.parent, to: store.id, parent: destination, move: pending.move)
+                try await self.mtp.copy(file, from: pending.store, parent: pending.parent, to: store.id, parent: destination, move: pending.move, label: "\(pending.move ? "Move" : "Copy") \(index + 1)/\(pending.files.count) · USB", observer: observer)
                 self.history.insert("\(pending.move ? "Moved" : "Copied") · \(file.name)", at: 0)
             }
             try await self.reload()
@@ -86,15 +102,25 @@ import Sparkle
         if CommandLine.arguments.contains("--usb-auto-launch"), phone == nil, !busy { connect() }
     }
     var parent: UInt32 { trail.last?.id ?? MTP.root }
-    func work(_ label: String, _ operation: @escaping @MainActor () async throws -> Void) {
+    func work(_ label: String, transferOperation: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }; busy = true; error = nil; status = label
-        Task { defer { busy = false }; do { try await operation(); status = "Ready" } catch { if !(await mtp.isConnected()) { self.clearConnection() }; self.error = error.localizedDescription; status = "Operation failed" } }
+        operationID = UUID()
+        if transferOperation { transfer = nil }
+        Task {
+            defer { busy = false }
+            do { try await operation(); status = "Ready" }
+            catch {
+                if transferOperation { transfer?.fail() }
+                if !(await mtp.isConnected()) { self.clearConnection() }
+                self.error = error.localizedDescription; status = "Operation failed"
+            }
+        }
     }
     func clearConnection() { phone = nil; store = nil; files = []; trail = []; selected = []; pending = nil }
     func disconnect() { work("Disconnecting…") { await self.mtp.disconnect(); self.clearConnection() } }
     func connect() {
         work("Detecting phone and opening MTP session…") {
-            self.clearConnection()
+            self.clearConnection(); self.transfer = nil
             let p = try await self.mtp.info()
             guard let s = p.stores.first else { await self.mtp.disconnect(); throw MTPError(message: "Phone detected, but storage is locked or unavailable. Unlock Android and allow access to phone data.") }
             self.phone = p; self.store = s
@@ -111,10 +137,25 @@ import Sparkle
     func open(_ file: RemoteFile) { guard file.folder else { return }; work("Opening folder…") { self.trail.append(file); do { try await self.reload() } catch { self.trail.removeLast(); throw error } } }
     func back() { guard !trail.isEmpty else { return }; work("Opening parent…") { let removed = self.trail.removeLast(); do { try await self.reload() } catch { self.trail.append(removed); throw error } } }
     func upload() { guard let store, !busy else { return }; let panel = NSOpenPanel(); panel.canChooseFiles = true; panel.allowsMultipleSelection = true; panel.canChooseDirectories = false; guard panel.runModal() == .OK else { return }; let urls = panel.urls; let parent = self.parent
-        work("Uploading…") { for url in urls { self.status = "Sending \(url.lastPathComponent)…"; try await self.mtp.upload(url, store: store.id, parent: parent); self.history.insert("Sent · \(url.lastPathComponent)", at: 0) }; try await self.reload() }
+        work("Uploading…", transferOperation: true) {
+            let observer = self.observer()
+            for (index, url) in urls.enumerated() {
+                self.status = "Sending \(url.lastPathComponent)…"
+                try await self.mtp.upload(url, store: store.id, parent: parent, label: "Sending \(index + 1)/\(urls.count) · USB / MTP", observer: observer)
+                self.history.insert("Sent · \(url.lastPathComponent)", at: 0)
+            }
+            try await self.reload()
+        }
     }
     func download() { guard let store, !busy else { return }; let items = files.filter { selected.contains($0.id) && !$0.folder }; guard !items.isEmpty else { return }; let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true; panel.prompt = "Save here"; guard panel.runModal() == .OK, let directory = panel.url else { return }
-        work("Downloading…") { for file in items { self.status = "Receiving \(file.name)…"; try await self.mtp.download(file, store: store.id, to: directory); self.history.insert("Received · \(file.name)", at: 0) } }
+        work("Downloading…", transferOperation: true) {
+            let observer = self.observer()
+            for (index, file) in items.enumerated() {
+                self.status = "Receiving \(file.name)…"
+                try await self.mtp.download(file, store: store.id, to: directory, label: "Receiving \(index + 1)/\(items.count) · USB / MTP", observer: observer)
+                self.history.insert("Received · \(file.name)", at: 0)
+            }
+        }
     }
 }
 
@@ -134,11 +175,14 @@ struct MainView: View {
                 HStack(spacing: 10) { BrandIcon(size: 42); VStack(alignment: .leading, spacing: 2) { Text("Android Connect").font(.headline); Text("SARVS Technologies").font(.caption).foregroundStyle(.secondary) } }.padding(.bottom, 23)
                 Text("WORKSPACE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 10)
                 ForEach(Section.allCases) { item in Button { section = item } label: { HStack { Label(item.rawValue, systemImage: item.icon); Spacer() }.padding(11).background(section == item ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 9)).foregroundStyle(section == item ? Color.accentColor : Color.primary) }.buttonStyle(.plain) }
-                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0") · Release candidate").font(.caption2).foregroundStyle(.secondary)
+                Spacer(); HStack(spacing: 8) { Circle().fill(model.phone == nil ? Color.gray : .green).frame(width: 8, height: 8); Text(model.phone?.name ?? "No USB device").font(.caption).lineLimit(1) }; Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1") · Release candidate").font(.caption2).foregroundStyle(.secondary)
             }.padding(18).frame(width: 223).background(.regularMaterial)
             Divider()
             VStack(alignment: .leading, spacing: 18) {
                 switch section { case .usb: usb; case .wireless: WirelessView(); case .activity: activity; case .settings: settings; case .about: about }
+                if let transfer = model.transfer, section == .usb || (model.busy && transfer.active) {
+                    TransferStatusView(meter: transfer)
+                }
             }.padding(26).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }.alert("Android Connect", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
     }
@@ -147,7 +191,8 @@ struct MainView: View {
     var usb: some View { VStack(alignment: .leading, spacing: 16) {
         HStack { heading("USB Transfer", "Browse and move files directly from your Android device."); Spacer(); if model.phone != nil { Button("Disconnect") { model.disconnect() }.disabled(model.busy) }; Button { model.connect() } label: { Label(model.phone == nil ? "Connect" : "Reconnect", systemImage: "cable.connector") }.buttonStyle(.borderedProminent).disabled(model.busy) }
         if let phone = model.phone, let store = model.store {
-            HStack(spacing: 14) { Image(systemName: "iphone").font(.system(size: 36)).foregroundStyle(.teal); VStack(alignment: .leading) { Text(phone.name).font(.headline); Text("USB · MTP").foregroundStyle(.secondary).font(.caption) }; Spacer(); VStack(alignment: .trailing) { Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.free), countStyle: .file) + " available").font(.caption); ProgressView(value: store.capacity == 0 ? 0 : Double(store.capacity - min(store.capacity,store.free))/Double(store.capacity)).frame(width: 140) }; Menu(store.name) { ForEach(phone.stores) { s in Button(s.name) { model.choose(s) } } }.disabled(model.busy) }.padding(15).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+            HStack(spacing: 14) { Image(systemName: "iphone").font(.system(size: 36)).foregroundStyle(.teal); VStack(alignment: .leading) { Text(phone.name).font(.headline); Text("MTP · " + phone.linkDescription).foregroundStyle(.secondary).font(.caption)
+                Text("Negotiated link rate, not file speed").font(.caption2).foregroundStyle(.secondary) }; Spacer(); VStack(alignment: .trailing) { Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: store.free), countStyle: .file) + " available").font(.caption); ProgressView(value: store.capacity == 0 ? 0 : Double(store.capacity - min(store.capacity,store.free))/Double(store.capacity)).frame(width: 140) }; Menu(store.name) { ForEach(phone.stores) { s in Button(s.name) { model.choose(s) } } }.disabled(model.busy) }.padding(15).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
             HStack { Button { model.back() } label: { Image(systemName: "chevron.left") }.disabled(model.trail.isEmpty || model.busy); Text(([store.name] + model.trail.map(\.name)).joined(separator: " / ")).font(.callout).lineLimit(1); Spacer(); TextField("Search this folder", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 180); Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.disabled(model.busy) }
             Table(filtered, selection: $model.selected) { TableColumn("Name") { file in HStack { Image(systemName: file.folder ? "folder.fill" : "doc").foregroundStyle(file.folder ? Color.teal : Color.secondary); Text(file.name); Spacer(); if file.folder { Button { model.open(file) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless).disabled(model.busy) } }.onTapGesture(count: 2) { model.open(file) } }.width(min: 220, ideal: 400); TableColumn("Size") { file in Text(file.folder ? "—" : ByteCountFormatter.string(fromByteCount: Int64(clamping: file.size), countStyle: .file)) }.width(min: 90, ideal: 110); TableColumn("Type") { file in Text(file.folder ? "Folder" : "File") }.width(min: 60, ideal: 75) }.disabled(model.busy)
             HStack(spacing: 8) {
@@ -169,7 +214,7 @@ struct MainView: View {
         BackgroundSettingsView()
         GroupBox("Software updates") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack { Circle().fill(feedOK ? Color.green : Color.orange).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub update key configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).foregroundStyle(.secondary) }
+                HStack { Circle().fill(feedOK ? Color.green : Color.orange).frame(width: 8, height: 8); Text(updater == nil ? "GitHub updates not configured" : "GitHub update key configured").font(.headline); Spacer(); Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1")).foregroundStyle(.secondary) }
                 Text(updater == nil ? "The GitHub address is configured. Add your Sparkle public key using scripts/setup-github-updates.sh and rebuild to enable signed updates." : "When automatic checks are enabled, Android Connect checks GitHub at launch and periodically while open. New releases show a native update window with release notes and installation controls.").foregroundStyle(.secondary)
                 if let updater {
                     Toggle("Automatically check for updates", isOn: $automaticChecks)
@@ -205,5 +250,5 @@ struct MainView: View {
             if ok && startUpdate && !model.busy { updater?.checkForUpdates(nil) }
         }
     }
-    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+    var about: some View { VStack(spacing: 16) { BrandIcon(size: 152); Text("Android Connect").font(.largeTitle.bold()); Text("Developed by SARVS Technologies").font(.headline); Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1")").foregroundStyle(.secondary); Text("Independent macOS application. Not affiliated with Google or Apple.\nUSB powered by libmtp; wireless sharing uses Direct Wi-Fi, NearDrop or LocalSend; updates use Sparkle.").font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
 }

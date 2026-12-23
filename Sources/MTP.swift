@@ -5,7 +5,44 @@ import Darwin
 import Glibc
 #endif
 struct Store: Codable, Identifiable, Hashable { let id: UInt32; let name: String; let capacity: UInt64; let free: UInt64 }
-struct Phone: Codable { let name: String; let stores: [Store] }
+struct Phone: Codable {
+    let name: String
+    let stores: [Store]
+    let usbSpeed: Int?
+    var linkDescription: String {
+        // libusb_speed describes the negotiated link, not the descriptor's USB capability.
+        switch usbSpeed {
+        case 1: return "USB Low-Speed · 1.5 Mb/s"
+        case 2: return "USB Full-Speed · 12 Mb/s"
+        case 3: return "USB 2.0 High-Speed · 480 Mb/s"
+        case 4: return "USB 3.x SuperSpeed · 5 Gb/s"
+        case 5: return "USB 3.x SuperSpeed+ · 10 Gb/s"
+        case 6: return "USB 3.2 SuperSpeed+ · 20 Gb/s"
+        default: return "USB link speed unavailable"
+        }
+    }
+}
+typealias TransferObserver = @Sendable (TransferEvent) -> Void
+private struct MTPProgress: Decodable { let progress: Bool; let sent: UInt64; let total: UInt64 }
+private struct USBTransferReporter {
+    let name: String
+    let label: String
+    let total: UInt64
+    let observer: TransferObserver?
+    let id = UUID().uuidString
+    var bytes: UInt64 = 0
+    func emit(_ state: TransferEvent.State) {
+        observer?(TransferEvent(id: id, name: name, label: label,
+                                bytes: state == .completed ? total : bytes, total: total, state: state))
+    }
+    mutating func advance(_ sent: UInt64, _ reportedTotal: UInt64) {
+        guard reportedTotal > 0 else { return }
+        // libmtp may count transport overhead; normalize its reported fraction to file bytes.
+        let scaled = reportedTotal.dividingFullWidth(total.multipliedFullWidth(by: min(sent, reportedTotal))).quotient
+        bytes = max(bytes, scaled)
+        emit(.progress)
+    }
+}
 struct RemoteFile: Codable, Identifiable, Hashable { let id: UInt32; let name: String; let size: UInt64; let folder: Bool }
 struct MTPError: LocalizedError { let message: String; var errorDescription: String? { message } }
 actor MTP {
@@ -66,14 +103,19 @@ actor MTP {
             buffer.append(contentsOf: chunk.prefix(count))
         }
     }
-    private func run(_ args: [String]) throws -> Data {
+    private func run(_ args: [String], progress: ((UInt64, UInt64) -> Void)? = nil) throws -> Data {
         guard let input, let output, process?.isRunning == true else {
             disconnect(); throw MTPError(message: "USB session is closed. Reconnect the phone before retrying.")
         }
         do {
             let request = args.map { $0.utf8.map { String(format: "%02x", Int($0)) }.joined() }.joined(separator: "\t") + "\n"
             try input.write(contentsOf: Data(request.utf8))
-            return try readReply(output)
+            while true {
+                let reply = try readReply(output)
+                if let frame = try? JSONDecoder().decode(MTPProgress.self, from: reply), frame.progress {
+                    progress?(frame.sent, frame.total)
+                } else { return reply }
+            }
         } catch {
             let diagnostic = details()
             disconnect()
@@ -87,18 +129,32 @@ actor MTP {
         catch { disconnect(); throw error }
     }
     func list(_ store: UInt32, _ parent: UInt32) throws -> [RemoteFile] { try JSONDecoder().decode([RemoteFile].self, from: run(["list", String(store), String(parent)])) }
-    func upload(_ url: URL, store: UInt32, parent: UInt32) throws { _ = try run(["put", String(store), String(parent), url.path, url.lastPathComponent]) }
-    func download(_ file: RemoteFile, store: UInt32, to directory: URL) throws {
+    func upload(_ url: URL, store: UInt32, parent: UInt32, label: String = "Sending to Android · USB / MTP", observer: TransferObserver? = nil) throws {
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        var reporter = USBTransferReporter(name: url.lastPathComponent, label: label, total: size, observer: observer)
+        reporter.emit(.start)
+        do {
+            _ = try run(["put", String(store), String(parent), url.path, url.lastPathComponent]) { reporter.advance($0, $1) }
+            reporter.emit(.completed)
+        } catch { reporter.emit(.failed); throw error }
+    }
+    func download(_ file: RemoteFile, store: UInt32, to directory: URL, label: String = "Receiving from Android · USB / MTP", observer: TransferObserver? = nil) throws {
+        var reporter = USBTransferReporter(name: file.name, label: label, total: file.size, observer: observer)
+        reporter.emit(.start)
+        var success = false
+        defer { reporter.emit(success ? .completed : .failed) }
         guard !file.name.isEmpty, file.name != ".", file.name != "..", !file.name.contains("/"), !file.name.contains(":"), !file.name.contains("\0") else { throw MTPError(message: "Unsafe remote filename") }
         let dest = directory.appendingPathComponent(file.name)
         let fm = FileManager.default
         guard !fm.fileExists(atPath: dest.path) else { throw MTPError(message: "Destination already exists: \(file.name)") }
         let temp = directory.appendingPathComponent(".android-connect-\(UUID().uuidString).partial")
         defer { try? fm.removeItem(at: temp) }
-        _ = try run(["get", String(file.id), file.name, String(store), temp.path])
+        _ = try run(["get", String(file.id), file.name, String(store), temp.path]) { reporter.advance($0, $1) }
         let attrs = try fm.attributesOfItem(atPath: temp.path)
         guard (attrs[.size] as? NSNumber)?.uint64Value == file.size else { throw MTPError(message: "Downloaded size does not match; partial file removed") }
         try fm.moveItem(at: temp, to: dest)
+        success = true
     }
     func delete(_ file: RemoteFile, store: UInt32, parent: UInt32) throws {
         guard !file.folder else { throw MTPError(message: "Folder deletion is not supported") }
@@ -108,7 +164,7 @@ actor MTP {
     // Stage one file at a time locally and verify the destination byte for byte.
     // A move removes the source only AFTER verification succeeds.
     func copy(_ file: RemoteFile, from source: UInt32, parent sourceParent: UInt32,
-              to destination: UInt32, parent destinationParent: UInt32, move: Bool) throws {
+              to destination: UInt32, parent destinationParent: UInt32, move: Bool, label: String = "Copy / Move", observer: TransferObserver? = nil) throws {
         guard !file.folder, source != destination || sourceParent != destinationParent else {
             throw MTPError(message: "Choose a different destination folder; only regular files are supported")
         }
@@ -122,16 +178,24 @@ actor MTP {
         defer { try? fm.removeItem(at: temp) }
         let verification = temp.appendingPathComponent("verify-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: verification, withIntermediateDirectories: false)
-        try download(file, store: source, to: temp)
+        try download(file, store: source, to: temp, label: label + " · Read (1/3)", observer: observer)
         let local = temp.appendingPathComponent(file.name)
-        try upload(local, store: destination, parent: destinationParent)
+        try upload(local, store: destination, parent: destinationParent, label: label + " · Write (2/3)", observer: observer)
         let entries = try list(destination, destinationParent).filter { $0.name == file.name && !$0.folder && $0.size == file.size }
         guard entries.count == 1 else { throw MTPError(message: "Destination could not be verified. Source retained; inspect the destination before retrying.") }
-        try download(entries[0], store: destination, to: verification)
-        guard try sameContents(local, verification.appendingPathComponent(file.name)) else {
-            throw MTPError(message: "Destination verification failed. Source retained; inspect the destination before retrying.")
-        }
-        if move { try delete(file, store: source, parent: sourceParent) }
+        try download(entries[0], store: destination, to: verification, label: label + " · Readback (3/3)", observer: observer)
+        let validation = USBTransferReporter(name: file.name, label: label + " · Verify" + (move ? " and remove source" : ""), total: 0, observer: observer)
+        validation.emit(.start)
+        // All three USB legs are finished; wait for integrity verification and
+        // (for move) source deletion before marking the overall operation complete.
+        validation.emit(.progress)
+        do {
+            guard try sameContents(local, verification.appendingPathComponent(file.name)) else {
+                throw MTPError(message: "Destination verification failed. Source retained; inspect the destination before retrying.")
+            }
+            if move { try delete(file, store: source, parent: sourceParent) }
+            validation.emit(.completed)
+        } catch { validation.emit(.failed); throw error }
     }
     private func sameContents(_ first: URL, _ second: URL) throws -> Bool {
         let a = try FileHandle(forReadingFrom: first); defer { try? a.close() }

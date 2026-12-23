@@ -5,6 +5,7 @@ import CoreImage
 final class WiFiBrowserSession: ObservableObject {
     @Published private(set) var address = ""
     @Published private(set) var running = false
+    @Published private(set) var transfers: [TransferMeter] = []
     @Published private(set) var message = "Start a temporary session on a trusted Wi-Fi network."
     private var process: Process?
     private var sessionID = UUID()
@@ -23,30 +24,44 @@ final class WiFiBrowserSession: ObservableObject {
         if !host.isEmpty { args += ["--ip", host] }
         args += ["--"] + files.map(\.path)
         p.arguments = args; p.standardOutput = output; p.standardError = output
-        p.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
-            DispatchQueue.main.async {
-                guard let self = self, self.sessionID == id else { return }
-                self.process = nil; self.running = false; self.address = ""
-                if status != 0 && self.message == "Starting Wi-Fi session…" { self.message = "Wi-Fi helper exited (\(status)). Check Python and the selected local IPv4 address." }
-                else if status == 0 { self.message = "Session ended." }
-            }
-        }
         do {
-            running = true; address = ""; message = "Starting Wi-Fi session…"
+            running = true; address = ""; transfers = []; message = "Starting Wi-Fi session…"
             process = p; try p.run()
+            try? output.fileHandleForWriting.close()
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                // The helper emits a short startup URL, or a Python diagnostic on failure.
-                let data = output.fileHandleForReading.availableData
-                let line = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                DispatchQueue.main.async {
-                    guard let self = self, self.sessionID == id else { return }
-                    if let first = line.split(separator: "\n").first, first.hasPrefix("http://"), self.running {
-                        self.address = String(first); self.message = "Ready · scan the QR code or open the link on Android."
-                    } else if !line.isEmpty { self.message = String(line.prefix(1000)) }
+                // Read complete UTF-8 lines across pipe chunk boundaries. Transfers can
+                // run concurrently; each JSON record carries its own identifier.
+                let handle = output.fileHandleForReading
+                var buffer = Data()
+                while true {
+                    let data = handle.availableData
+                    if data.isEmpty { break }
+                    buffer.append(data)
+                    while let end = buffer.firstIndex(of: 10) {
+                        let record = Data(buffer[..<end]); buffer.removeSubrange(...end)
+                        let line = String(decoding: record, as: UTF8.self)
+                        let event = try? JSONDecoder().decode(TransferEvent.self, from: record)
+                        DispatchQueue.main.async {
+                            guard let self, self.sessionID == id else { return }
+                            if let event { self.record(event) }
+                            else if line.hasPrefix("http://"), self.running, self.address.isEmpty {
+                                self.address = line; self.message = "Ready · scan the QR code or open the link on Android."
+                            } else if !line.isEmpty, self.address.isEmpty { self.message = String(line.prefix(1000)) }
+                        }
+                    }
+                    // Unexpected diagnostics must not grow the buffer without bound.
+                    if buffer.count > 65536 { buffer.removeAll() }
                 }
-                // Drain remaining output until process exit, off the main thread.
-                _ = output.fileHandleForReading.readDataToEndOfFile()
+                try? handle.close()
+                p.waitUntilExit()
+                let status = p.terminationStatus
+                DispatchQueue.main.async {
+                    guard let self, self.sessionID == id else { return }
+                    self.process = nil; self.running = false; self.address = ""
+                    self.markInterrupted()
+                    if status != 0 { self.message = self.message == "Starting Wi-Fi session…" ? "Wi-Fi helper exited (\(status)). Check Python and the selected local IPv4 address." : "Wi-Fi session ended (\(status)). " + self.message }
+                    else { self.message = "Session ended." }
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                 guard let self = self, self.sessionID == id, self.running, self.address.isEmpty else { return }
@@ -56,8 +71,26 @@ final class WiFiBrowserSession: ObservableObject {
             process = nil; running = false; message = error.localizedDescription
         }
     }
+    private func record(_ event: TransferEvent) {
+        if let index = transfers.firstIndex(where: { $0.id == event.id }) {
+            transfers[index].update(event)
+        } else if event.state == .start {
+            transfers.insert(TransferMeter(event), at: 0)
+        }
+        // Keep every active transfer and the three most recent finished records.
+        var finished = 0
+        transfers = transfers.filter {
+            if $0.active { return true }
+            finished += 1
+            return finished <= 3
+        }
+    }
+    private func markInterrupted() {
+        for i in transfers.indices { transfers[i].fail() }
+    }
     func stop() {
         sessionID = UUID()
+        markInterrupted()
         if let p = process, p.isRunning { p.terminate() }
         process = nil; address = ""; running = false; message = "Session stopped. The old link is no longer valid."
     }
@@ -98,6 +131,12 @@ struct WiFiBrowserView: View {
                                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(session.address, forType: .string) } label: { Label("Copy link", systemImage: "link") }
                             }
                         }
+                    }
+                }
+                if !session.transfers.isEmpty {
+                    WirelessPanel(title: "Live transfers", icon: "arrow.up.arrow.down") {
+                        ForEach(session.transfers) { item in TransferStatusView(meter: item) }
+                        Text("Speed is measured on the Mac. Sending completes when the file is written to the HTTP connection; Android may still be saving it.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 WirelessPanel(title: "Send to Android", icon: "arrow.up.circle") {

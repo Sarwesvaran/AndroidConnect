@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Temporary, token-protected LAN transfer. HTTP only; trusted networks only."""
-import argparse, html, http.server, ipaddress, os, pathlib, secrets, shutil, socket, tempfile, threading, time
+import argparse, html, http.server, ipaddress, json, os, pathlib, secrets, shutil, socket, tempfile, threading, time, uuid
 from urllib.parse import urlsplit, parse_qs, quote
 
 MAX_FILE = 20 * 1024**3
@@ -19,6 +19,22 @@ def main():
     dest=pathlib.Path(a.receive).expanduser().resolve(); dest.mkdir(parents=True,exist_ok=True)
     files=[pathlib.Path(f).resolve(strict=True) for f in a.files]; files=[f for f in files if f.is_file()]
     token=secrets.token_urlsafe(24); prefix='/'+token+'/'; slots=threading.BoundedSemaphore(3)
+    # Only transfer telemetry and the initial session URL go to stdout.
+    output_lock=threading.Lock()
+    class Transfer:
+        def __init__(self,name,label,total):
+            self.id=uuid.uuid4().hex; self.name=name; self.label=label
+            self.total=total; self.bytes=0; self.last=0
+            self.emit('start')
+        def emit(self,state):
+            now=time.monotonic()
+            if state=='progress' and now-self.last<0.25 and self.bytes<self.total: return
+            self.last=now
+            event={'id':self.id,'name':self.name,'label':self.label,'bytes':self.bytes,'total':self.total,'state':state}
+            with output_lock: print(json.dumps(event,ensure_ascii=True),flush=True)
+        def advance(self,count):
+            self.bytes+=count; self.emit('progress')
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def setup(self):
             super().setup(); self.connection.settimeout(60)
@@ -39,11 +55,22 @@ def main():
             idx=path[len(prefix+'file/'):]
             if not idx.isascii() or not idx.isdecimal() or len(idx)>8 or int(idx)>=len(files): return self.reply(404,'Not found')
             if not slots.acquire(False): return self.reply(503,'Transfer busy; retry')
+            transfer=None
             try:
                 f=files[int(idx)]
                 with f.open('rb') as src:
-                    self.send_response(200); self.headers_common(); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(f.name,safe='')); self.send_header('Content-Length',str(os.fstat(src.fileno()).st_size)); self.end_headers(); shutil.copyfileobj(src,self.wfile,CHUNK)
-            except (OSError,ValueError): self.close_connection=True
+                    size=os.fstat(src.fileno()).st_size
+                    transfer=Transfer(f.name,'Sending to Android · Direct Wi-Fi / HTTP',size)
+                    self.send_response(200); self.headers_common(); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(f.name,safe='')); self.send_header('Content-Length',str(size)); self.end_headers()
+                    while transfer.bytes<size:
+                        data=src.read(min(CHUNK,size-transfer.bytes))
+                        if not data: raise OSError('Source file changed')
+                        self.wfile.write(data); transfer.advance(len(data))
+                    self.wfile.flush()
+                transfer.emit('completed')
+            except (OSError,ValueError):
+                if transfer is not None: transfer.emit('failed')
+                self.close_connection=True
             finally: slots.release()
         def do_POST(self):
             path=urlsplit(self.path)
@@ -55,23 +82,26 @@ def main():
             except ValueError: size=-1
             if self.headers.get('Transfer-Encoding') or not 0<=size<=MAX_FILE: return self.reply(413,'Invalid size; maximum 20 GiB per file')
             if not slots.acquire(False): return self.reply(503,'Transfer busy; retry')
-            tmp=None
+            tmp=None; transfer=None; saved=False
             try:
                 if shutil.disk_usage(dest).free<size: return self.reply(507,'Insufficient free space')
+                transfer=Transfer(name,'Receiving from Android · Direct Wi-Fi / HTTP',size)
                 with tempfile.NamedTemporaryFile(dir=dest,prefix='.android-connect-',delete=False) as out:
                     tmp=pathlib.Path(out.name); left=size
                     while left:
                         data=self.rfile.read(min(CHUNK,left))
                         if not data: raise OSError('Incomplete upload')
-                        out.write(data); left-=len(data)
+                        out.write(data); left-=len(data); transfer.advance(len(data))
                 stem,suffix=os.path.splitext(name)
                 for i in range(10000):
                     target=dest/(name if i==0 else f'{stem} ({i}){suffix}')
                     try: os.link(tmp,target); break
                     except FileExistsError: continue
                 else: raise OSError('Too many duplicate names')
+                saved=True; transfer.emit('completed')
                 self.reply(201,'Saved '+target.name)
             except OSError:
+                if transfer is not None and not saved: transfer.emit('failed')
                 self.close_connection=True
                 try: self.reply(500,'Upload failed; check free space and connection')
                 except OSError: pass
